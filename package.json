@@ -1,0 +1,53 @@
+{
+  "name": "dsh-model-hub",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness 模型选择器：先按 API 通道、再按模型家族分组的下拉菜单，中转站几百个模型也能秒找。",
+  "type": "module",
+  "main": "entry.js",
+  "exports": {
+    ".": "./entry.js",
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "entry.js",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node src/classify.test.mjs",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "model-picker",
+    "openrouter",
+    "cordis"
+  ],
+  "license": "MIT",
+  "author": "awawuming",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/awawuming/dsh-model-hub.git"
+  },
+  "homepage": "https://github.com/awawuming/dsh-model-hub#readme",
+  "bugs": {
+    "url": "https://github.com/awawuming/dsh-model-hub/issues"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

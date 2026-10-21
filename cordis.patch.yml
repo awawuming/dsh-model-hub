@@ -1,0 +1,4 @@
+# dsh-model-hub bundle layer
+- insert:
+    - id: model-hub
+      name: dsh-model-hub
