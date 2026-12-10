@@ -21,7 +21,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node src/classify.test.mjs",
+    "test": "node src/classify.test.mjs && node --test src/preferences.test.mjs",
     "prepublishOnly": "npm run build && npm test"
   },
   "keywords": [

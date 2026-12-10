@@ -23,7 +23,9 @@ if (/(^|\n)[ \t]*(import|export|require)\b/.test(inline)) {
 fs.writeFileSync(path.join(root, "src/classify.inline.js"), inline)
 
 if (!mainSrc.includes(MARKER)) throw new Error("marker not found in src/client.main.js")
-const out = mainSrc.replace(MARKER, inline.trim())
+const preferencesSrc = fs.readFileSync(path.join(root, "src/preferences.mjs"), "utf8").replace(/^export /gm, "")
+if (!mainSrc.includes("/*@MH_PREFERENCES@*/")) throw new Error("preferences marker missing")
+const out = mainSrc.replace(MARKER, inline.trim()).replace("/*@MH_PREFERENCES@*/", preferencesSrc.trim())
 
 // Syntax gate: a broken bundle would only surface as a blank composer control.
 new vm.Script(out)
@@ -31,3 +33,4 @@ new vm.Script(out)
 fs.mkdirSync(path.join(root, "lib"), { recursive: true })
 fs.writeFileSync(path.join(root, "lib/client.js"), out)
 console.log("built lib/client.js (" + Buffer.byteLength(out) + " bytes)")
+
