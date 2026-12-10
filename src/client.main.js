@@ -25,6 +25,7 @@ window.__ModuleLoader__.load({
     const NS = 'model-hub';
 
     /*@MH_CLASSIFY@*/
+    /*@MH_PREFERENCES@*/
 
     // ── fallbacks (kept compiling before/without the classifier) ─────────────
     function familyOf(channel, model) {
@@ -91,6 +92,10 @@ window.__ModuleLoader__.load({
         '.mh-back:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
         '.mh-list{flex:1 1 auto;overflow:auto;padding:0 6px 6px;display:flex;flex-direction:column;gap:1px;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2) transparent}',
         '.mh-row{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:7px 8px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}',
+        '.mh-model-row{display:flex;align-items:center;min-width:0}',
+        '.mh-model-row>.mh-row{flex:1;min-width:0}',
+        '.mh-star{flex:none;border:0;background:transparent;color:inherit;width:30px;height:30px;cursor:pointer;font-size:17px}',
+        '.mh-star:focus-visible{outline:2px solid var(--dsw-focus-ring-color)}',
         '.mh-row:hover{background:var(--dsw-alias-interactive-bg-hover)}',
         '.mh-row:focus-visible{outline:none;background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 0 0 0 1px var(--dsw-focus-ring-color)}',
         '.mh-row[data-selected="1"]{color:var(--dsw-alias-state-business-primary)}',
@@ -122,8 +127,8 @@ window.__ModuleLoader__.load({
     // ── helpers ──────────────────────────────────────────────────────────────
     function matches(query, text) {
       if (!query) return true;
-      const tokens = query.toLowerCase().split(' ').filter(Boolean);
-      const hay = String(text || '').toLowerCase();
+      const tokens = query.toLowerCase().replace(/[-_.]/g, '').split(/\s+/).filter(Boolean);
+      const hay = String(text || '').toLowerCase().replace(/[-_.]/g, '');
       for (const t of tokens) { if (hay.indexOf(t) === -1) return false; }
       return true;
     }
@@ -178,6 +183,10 @@ window.__ModuleLoader__.load({
     // stable value when there is no store yet.
     const EMPTY_STATE = { current: null, groups: [], status: 'loading', pending: null, error: null, failures: [] };
 
+    function safeStorage() {
+      try { return window.localStorage; } catch (error) { return null; }
+    }
+
     // ── the control ──────────────────────────────────────────────────────────
     function ModelHubInner(props) {
       const resolver = props.resolver;
@@ -190,6 +199,9 @@ window.__ModuleLoader__.load({
       }, [resolver, sessionId]);
       const store = directory && directory.store ? directory.store : null;
 
+      const [preferences, setPreferences] = useState(() => readPreferences(safeStorage()));
+      const [storageError, setStorageError] = useState(false);
+      const selectionLock = useRef(false);
       const [open, setOpen] = useState(false);
       const [pane, setPane] = useState('root');
       const [channelId, setChannelId] = useState(null);
@@ -208,6 +220,21 @@ window.__ModuleLoader__.load({
       const state = useSyncExternalStore(subscribe, snapshot, () => EMPTY_STATE);
 
       useEffect(() => { ensureStyle(); }, []);
+      useEffect(() => {
+        const refresh = () => setPreferences(readPreferences(safeStorage()));
+        window.addEventListener('storage', refresh);
+        window.addEventListener('mh-preferences', refresh);
+        return () => {
+          window.removeEventListener('storage', refresh);
+          window.removeEventListener('mh-preferences', refresh);
+        };
+      }, []);
+      const remember = useCallback((kind, provider, model) => {
+        const next = updatePreferences(safeStorage(), kind, { provider, model });
+        setPreferences(next);
+        setStorageError(!next.saved);
+        if (next.saved) window.dispatchEvent(new Event('mh-preferences'));
+      }, []);
       useEffect(() => {
         if (!directory || typeof directory.load !== 'function') return;
         // load() rejects (assertAvailable/remote failure); never let it escape the
@@ -242,7 +269,7 @@ window.__ModuleLoader__.load({
           if (menuRef.current && menuRef.current.contains(t)) return;
           setOpen(false);
         };
-        const onKey = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); setOpen(false); } };
+        const onKey = (ev) => { if (ev.key === 'Escape' && !ev.isComposing) { ev.stopPropagation(); setOpen(false); triggerRef.current?.focus(); } };
         document.addEventListener('pointerdown', onDown, true);
         document.addEventListener('keydown', onKey, true);
         return () => {
@@ -259,7 +286,7 @@ window.__ModuleLoader__.load({
           const menu = menuRef.current;
           if (!rect || !menu) return;
           const MARGIN = 12;
-          const width = Math.min(400, Math.max(300, window.innerWidth - MARGIN * 2));
+          const width = Math.min(400, window.innerWidth - MARGIN * 2);
           const h2 = menu.offsetHeight || 0;
           let x = rect.right - width;
           let y = rect.top - 8 - h2;
@@ -282,19 +309,20 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!open) return;
-        if (pane !== 'root' && searchRef.current) { try { searchRef.current.focus(); } catch (e) {} }
+        if (searchRef.current) { try { searchRef.current.focus(); } catch (e) {} }
       }, [open, pane]);
 
-      const close = useCallback(() => { setOpen(false); setPane('root'); setChannelId(null); setQuery(''); setError(null); }, []);
+      const close = useCallback(() => { triggerRef.current?.focus(); setOpen(false); setPane('root'); setChannelId(null); setQuery(''); setError(null); }, []);
 
       const choose = useCallback(async (providerId, modelId) => {
-        if (!directory) return;
+        if (!directory || selectionLock.current) return;
         if (current && current.provider === providerId && current.model === modelId) { close(); return; }
         setError(null);
+        selectionLock.current = true;
         setSelecting(true);
         try {
           const result = await directory.select({ provider: providerId, model: modelId });
-          if (result && result.ok) close();
+          if (result && result.ok) { remember('recent', providerId, modelId); close(); }
           else {
             const code = result && result.error && result.error.code;
             setError(code === 'session/writer-held' ? '当前会话正忙，无法切换模型' : '切换失败：' + (code || 'unknown'));
@@ -302,9 +330,10 @@ window.__ModuleLoader__.load({
         } catch (e) {
           setError('切换失败：' + String((e && e.message) || e));
         } finally {
+          selectionLock.current = false;
           setSelecting(false);
         }
-      }, [directory, current && current.provider, current && current.model, close]);
+      }, [directory, current && current.provider, current && current.model, close, remember]);
 
       const openMenu = useCallback(() => {
         ensureStyle();
@@ -321,7 +350,7 @@ window.__ModuleLoader__.load({
         for (const c of channels) {
           if (pane === 'channel' && channelId !== null && c.group.id !== channelId) continue;
           for (const m of c.models) {
-            if (!matches(query, String(m.name || '') + ' ' + String(m.id || ''))) continue;
+            if (!matches(query, String(m.name || '') + ' ' + String(m.id || '') + ' ' + c.meta.label + ' ' + c.group.id)) continue;
             items.push({ channel: c, model: m, family: familyOf(c.meta, m) });
           }
         }
@@ -348,6 +377,9 @@ window.__ModuleLoader__.load({
           title: currentModel ? ('当前：' + (currentChannel ? currentChannel.meta.label : '') + ' · ' + (currentModel.name || currentModel.id)) : '按 API 通道 / 模型类别选择模型',
           disabled: !sessionId,
           onClick: () => { if (open) close(); else openMenu(); },
+          onKeyDown: (event) => {
+            if (event.key === 'ArrowDown') { event.preventDefault(); openMenu(); }
+          },
         },
           h(IconApi, null),
           currentChannel ? h('span', { className: 'mh-tchan' }, currentChannel.meta.short || currentChannel.meta.label) : null,
@@ -359,7 +391,57 @@ window.__ModuleLoader__.load({
 
       if (!open) return trigger;
 
+      function modelRow(it, showChannel) {
+        const provider = it.channel.group.id;
+        const model = it.model.id;
+        const key = modelKey(provider, model);
+        const favorite = preferences.favorites.some(pair => modelKey(pair.provider, pair.model) === key);
+        const selected = current && current.provider === provider && current.model === model;
+        const label = String(it.model.name || model);
+        return h('div', { key, className: 'mh-model-row', role: 'none' },
+          h('button', {
+            type: 'button', className: 'mh-row', 'data-mh-model': model, 'data-provider': provider,
+            role: 'menuitemradio', 'aria-checked': !!selected, 'data-selected': selected ? '1' : '0',
+            disabled: busy, title: label + ' · ' + it.channel.meta.label,
+            onClick: () => choose(provider, model),
+          }, h('span', { className: 'mh-grow' }, label),
+          showChannel ? h('span', { className: 'mh-sub' }, it.channel.meta.short || it.channel.meta.label) : null,
+          selected ? h('span', { className: 'mh-check' }, '✓') : null),
+          h('button', {
+            type: 'button', className: 'mh-star', 'aria-pressed': favorite,
+            'aria-label': (favorite ? '取消收藏 ' : '收藏 ') + label + ' · ' + it.channel.meta.label,
+            onClick: () => remember('favorite', provider, model),
+          }, favorite ? '★' : '☆'));
+      }
+      function savedGroup(title, pairs) {
+        const items = pairs.flatMap(pair => {
+          const channel = channels.find(c => c.group.id === pair.provider);
+          const model = channel?.models.find(m => m.id === pair.model);
+          return model ? [{ channel, model }] : [];
+        });
+        if (!items.length) return null;
+        return h('div', { className: 'mh-group', key: title },
+          h('div', { className: 'mh-gh' }, title), items.map(item => modelRow(item, true)));
+      }
+      function menuKeys(event) {
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === '/' && event.target.tagName !== 'INPUT') {
+          event.preventDefault(); searchRef.current?.focus(); return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        if (event.target.tagName === 'INPUT' && ['Home', 'End'].includes(event.key)) return;
+        const buttons = Array.from(menuRef.current.querySelectorAll('button:not(:disabled)'));
+        if (!buttons.length) return;
+        event.preventDefault();
+        const currentIndex = buttons.indexOf(document.activeElement);
+        let next = event.key === 'ArrowUp' ? (currentIndex <= 0 ? buttons.length - 1 : currentIndex - 1) : (currentIndex + 1) % buttons.length;
+        if (event.key === 'Home') next = 0;
+        if (event.key === 'End') next = buttons.length - 1;
+        buttons[next].focus();
+        buttons[next].scrollIntoView?.({ block: 'nearest' });
+      }
       const rows = [];
+
 
       if (pane === 'root') {
         rows.push(h('div', { className: 'mh-head', key: 'head' },
@@ -369,6 +451,7 @@ window.__ModuleLoader__.load({
         rows.push(h('div', { className: 'mh-search', key: 'search' },
           h('input', {
             type: 'search',
+            ref: searchRef,
             'aria-label': '搜索模型或通道',
             placeholder: '搜索模型 / 通道…',
             value: query,
@@ -386,26 +469,13 @@ window.__ModuleLoader__.load({
           for (const f of modelsByFamily) {
             listRows.push(h('div', { className: 'mh-group', key: 'g:' + f.family },
               h('div', { className: 'mh-gh' }, h('span', null, f.label), h('span', { className: 'mh-gh-count' }, String(f.items.length))),
-              f.items.map((it) => h('button', {
-                key: 'm:' + it.channel.group.id + ':' + it.model.id,
-                type: 'button',
-                className: 'mh-row',
-                'data-mh-model': it.model.id,
-                'data-provider': it.channel.group.id,
-                role: 'menuitemradio',
-                'aria-checked': current && current.provider === it.channel.group.id && current.model === it.model.id ? 'true' : 'false',
-                'data-selected': current && current.provider === it.channel.group.id && current.model === it.model.id ? '1' : '0',
-                disabled: busy,
-                title: String(it.model.name || it.model.id) + ' · ' + it.channel.meta.label,
-                onClick: () => choose(it.channel.group.id, it.model.id),
-              },
-                h('span', { className: 'mh-grow' }, it.model.name || it.model.id),
-                h('span', { className: 'mh-sub' }, it.channel.meta.short || it.channel.meta.label),
-              )),
+              f.items.map((it) => modelRow(it, true)),
             ));
           }
           if (listRows.length === 0) listRows.push(h('div', { className: 'mh-empty', key: 'noresult' }, '没有匹配的模型'));
         } else {
+          listRows.push(savedGroup('收藏', preferences.favorites));
+          listRows.push(savedGroup('最近使用', preferences.recent));
           listRows.push(h('button', {
             key: 'all-families',
             type: 'button',
@@ -464,32 +534,14 @@ window.__ModuleLoader__.load({
         for (const f of modelsByFamily) {
           listRows.push(h('div', { className: 'mh-group', key: 'g:' + f.family },
             h('div', { className: 'mh-gh' }, h('span', null, f.label), h('span', { className: 'mh-gh-count' }, String(f.items.length))),
-            f.items.map((it) => {
-              const selected = current && current.provider === it.channel.group.id && current.model === it.model.id;
-              return h('button', {
-                key: 'm:' + it.channel.group.id + ':' + it.model.id,
-                type: 'button',
-                className: 'mh-row',
-                'data-mh-model': it.model.id,
-                'data-provider': it.channel.group.id,
-                role: 'menuitemradio',
-                'aria-checked': selected ? 'true' : 'false',
-                'data-selected': selected ? '1' : '0',
-                disabled: busy,
-                title: String(it.model.name || it.model.id) + ' · ' + it.channel.meta.label,
-                onClick: () => choose(it.channel.group.id, it.model.id),
-              },
-                h('span', { className: 'mh-grow' }, it.model.name || it.model.id),
-                pane === 'all' ? h('span', { className: 'mh-sub' }, it.channel.meta.short || it.channel.meta.label) : null,
-                selected ? h('span', { className: 'mh-check' }, '✓') : null,
-              );
-            }),
+            f.items.map((it) => modelRow(it, pane === 'all')),
           ));
         }
         if (listRows.length === 0) listRows.push(h('div', { className: 'mh-empty', key: 'none' }, query ? '没有匹配的模型' : '这个通道还没有发现模型'));
         rows.push(h('div', { className: 'mh-list', key: 'list', role: 'menu', 'aria-label': '模型' }, listRows));
       }
 
+      if (storageError) rows.push(h('div', { className: 'mh-err', key: 'storage', role: 'status' }, '浏览器无法保存收藏与历史，本次仍可切换模型。'));
       if (error) rows.push(h('div', { className: 'mh-err', key: 'err' }, error));
 
       if (busy) rows.push(h('div', { className: 'mh-foot', key: 'busy' }, '正在切换模型…'));
@@ -498,6 +550,7 @@ window.__ModuleLoader__.load({
         ref: menuRef,
         className: 'mh-menu',
         'data-mh-menu': '1',
+        onKeyDown: menuKeys,
         role: 'dialog',
         'aria-label': '按 API 通道选择模型',
         style: pos ? { left: pos.left, top: pos.top, width: pos.width, maxHeight: pos.maxHeight } : MEASURE_STYLE,
@@ -563,3 +616,4 @@ window.__ModuleLoader__.load({
     return module.exports;
   },
 });
+
